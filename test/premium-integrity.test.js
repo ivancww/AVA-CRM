@@ -15,3 +15,16 @@ test('missing official total stays unknown and legacy and manual amounts remain 
  const legacy=makePolicyDraft('h',{premium:{amount:80,currency:'HKD',frequency:'monthly'}});assert.equal(legacy.premium,80);assert.equal(legacy.mainPremium,'');
  let id=0;const manual=preparePolicyGroup({householdId:'h',policyHolderId:'p',insuredPersonIds:['p'],insurer:'A',productName:'B',policyNumber:'P',premium:'80',currency:'HKD',paymentFrequency:'monthly'},()=>String(++id)).policy;assert.equal(manual.premium,80);assert.equal(manual.mainPremium,null);assert.deepEqual(annualPremiumSummary([manual,{id:'unknown',premium:null,currency:'USD',paymentFrequency:'annual'}]),{totals:[{currency:'HKD',total:960}],incomplete:true});
 });
+
+test('source rider details survive matching, without automatic classification or premium replacement',()=>{
+ const draft=makePolicyDraft('h',{...sample, premiumCoverageRows:sample.premiumCoverageRows.map((r,i)=>({...r,category:i===1?'medical':''})),structuredRiders:[{name:'Medical',premium:999,annualDeductible:'100',annualLimit:'5000',lifetimeLimit:'20000'}]});
+ assert.equal(draft.contracts[0].category,'');assert.equal(draft.contracts[0].premium,562);assert.equal(draft.contracts[0].annualDeductible,'100');assert.equal(draft.contracts[0].annualLimit,'5000');
+ Object.assign(draft,{policyHolderId:'p',insuredPersonIds:['p']});let id=0;assert.equal(preparePolicyGroup(draft,()=>String(++id)).policy.contracts[0].insuredPersonId,'p');
+});
+
+test('payment term uses full paid-up date difference', async()=>{
+ const {paymentTermValue}=await import('../crm-core.js');
+ assert.equal(paymentTermValue('2023-11-07','2041-11-07'),'18年');
+ assert.equal(paymentTermValue('2023-11-07','2033-11-07'),'10年');
+ assert.equal(paymentTermValue('2023-11-07','2033-11-06','contractual term'),'contractual term');
+});

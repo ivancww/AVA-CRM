@@ -30,6 +30,7 @@ const OFFICIAL_OPERATIONS = Object.freeze({
 
 // Read-only policy extraction limits. The document is sent inline to Gemini
 // and is never written to Drive, Sheets, Properties, or a CRM data store.
+const GEMINI_MODEL_ID = 'gemini-3.8-flash';
 const GEMINI_MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 const GEMINI_SUPPORTED_MIME_TYPES = Object.freeze(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const GEMINI_RETRY_DELAYS_MS = Object.freeze([0, 2000, 5000]);
@@ -75,7 +76,7 @@ const GEMINI_EXTRACTION_PROMPT = [
   'If policy boundaries are uncertain, preserve that uncertainty in documentWarnings or policy conflicts instead of silently merging records.',
   'Extract premium.amount and premium.currency from the official total policy premium summary, excluding levy. Extract premiumLevy separately and do not add it to premiums. In premiumCoverageRows, preserve each row premium and its premiumCurrency independently. Never use the first row premium as the total or add rows to the stated total.',
   'For each independent policy extract the premium coverage table as premiumCoverageRows in original order. First row is main policy; subsequent rows are riders. Names must be product names exactly as written, never plan codes. Preserve zero premium rows, dates and plan codes separately. Do not concatenate names. Preserve the full original policyholder and insured names exactly.',
-  'Keep main contracts and riders separate; extract rider terms and medical limits only if explicitly documented. Do not assign all insured people to all policies.',
+  'Keep main contracts and riders separate. Do not classify products into insurance categories; the user assigns categories. Extract explicit rider terms, deductible and reimbursement limits regardless of classification. Do not assign all insured people to all policies.',
   'Distinguish cash reserve, annual dividend, terminal dividend, cash value, reversionary bonus and net policy value. Preserve dates and component inclusion where documented.',
   'Only extract a payout scenario when the document explicitly states its event, amount, interaction, period and source; never treat a coverage amount as a payable amount.',
   'Do not provide insurance advice. Do not calculate values that are not present in the document.',
@@ -145,7 +146,8 @@ function extractPolicyDocument_(body) {
   try {
     input = validateExtractionRequest_(body);
     const apiKey = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
-    model = String(PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || '').trim();
+    model = String(PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || GEMINI_MODEL_ID).trim();
+    if (model !== GEMINI_MODEL_ID) throw extractionError_('Unsupported configured model', 'invalid-model', 'AI模型設定不符，請由管理員檢查服務設定。');
     if (!apiKey) throw extractionError_('Gemini API key is not configured', 'missing-api-key', 'AI服務設定不完整，請由管理員檢查服務設定。');
     if (!model) throw extractionError_('Gemini model is not configured', 'missing-model', 'AI服務設定不完整，請由管理員檢查服務設定。');
     const response = callGeminiForExtraction_(model, apiKey, input);
@@ -180,7 +182,7 @@ function callGeminiForExtraction_(model, apiKey, input) {
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
   const payload = {
     contents: [{ role: 'user', parts: [{ inlineData: { mimeType: input.mimeType, data: input.base64Data } }, { text: GEMINI_EXTRACTION_PROMPT }] }],
-    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: GEMINI_EXTRACTION_SCHEMA }
+    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: GEMINI_EXTRACTION_SCHEMA, thinkingConfig: { thinkingLevel: 'HIGH' } }
   };
   let lastStatus = 0;
   for (let attempt = 0; attempt < GEMINI_RETRY_DELAYS_MS.length; attempt += 1) {
